@@ -61,7 +61,7 @@ footer{display:flex;gap:8px;padding:10px 12px;border-top:1px solid var(--line);b
 #cfg label{color:var(--mute);font-size:14px}
 #cfg input,#cfg select{max-width:none;width:100%;padding:10px 12px;background:var(--card);border:1px solid var(--line);border-radius:10px}
 #cfgSave{background:var(--acc);color:var(--accink);border:0;border-radius:12px;padding:12px;font-weight:600}
-#diagBtn{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
+#diagBtn,#diagUK{margin-top:8px;color:var(--fg);width:100%;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
 #diag{white-space:pre-wrap;font:12px/1.5 ui-monospace,Menlo,monospace;color:var(--mute);margin:0}
 #cfgClose{align-self:flex-end;background:var(--card);border:1px solid var(--line);border-radius:50%;width:36px;height:36px;font-size:16px}
 </style>
@@ -120,6 +120,7 @@ footer{display:flex;gap:8px;padding:10px 12px;border-top:1px solid var(--line);b
   <input id="aiModel" type="text" autocomplete="off" autocapitalize="off" autocorrect="off">
   <button id="cfgSave">Guardar</button>
   <button id="diagBtn" type="button">Probar la voz de Groq</button>
+  <button id="diagUK" type="button">Probar voz británica (descarga ~90 MB)</button>
   <pre id="diag"></pre>
 </div>
 
@@ -285,7 +286,9 @@ var TTS_URL="https://api.streamelements.com/kappa/v2/speech";
 var AI_URL="https://text.pollinations.ai/openai",AI_MODEL="openai",AI_KEY="";
 var WEBV=[
  {id:"autumn",name:"Autumn",lang:"en-US",male:false},{id:"diana",name:"Diana",lang:"en-US",male:false},{id:"hannah",name:"Hannah",lang:"en-US",male:false},
- {id:"austin",name:"Austin",lang:"en-US",male:true},{id:"daniel",name:"Daniel",lang:"en-US",male:true},{id:"troy",name:"Troy",lang:"en-US",male:true}
+ {id:"austin",name:"Austin",lang:"en-US",male:true},{id:"daniel",name:"Daniel",lang:"en-US",male:true},{id:"troy",name:"Troy",lang:"en-US",male:true},
+ {id:"bf_emma",name:"Emma",lang:"en-GB",male:false},{id:"bf_isabella",name:"Isabella",lang:"en-GB",male:false},
+ {id:"bm_george",name:"George",lang:"en-GB",male:true},{id:"bm_lewis",name:"Lewis",lang:"en-GB",male:true}
 ].map(function(v){v.voiceURI=v.name;return v;});
 var voices=[],shown=[];
 function currentVoice(){
@@ -337,7 +340,7 @@ function refresh(){fillVoiceOptions();selectVoiceForChar();applyPersona();}
 function loadVoices(){
   voices=WEBV.slice();
   var tip=$("vtip");
-  tip.textContent="Voces de Groq (Orpheus), con la misma clave de la IA. Necesitan conexión a internet.";
+  tip.textContent="Voces EE. UU.: Groq (necesita internet y la clave de la IA). Voces Reino Unido (Emma, Isabella, George, Lewis): se descargan una vez (~90 MB) y se generan en el móvil, más lentas.";
   tip.style.display="block";
   refresh();
 }
@@ -427,9 +430,46 @@ function chunkText(text){
 var blobURL=null,lastWhy="";
 var TTS_MODEL="canopylabs/orpheus-v1-english";
 var ttsCache={};
+var kokoroP=null,kQ=Promise.resolve(),kFiles={};
+function loadKokoro(){
+  if(kokoroP)return kokoroP;
+  kokoroP=(async function(){
+    setStatus("Preparando voz británica…");
+    var m=await import("https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm");
+    return await m.KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX",{dtype:"q8",device:"wasm",progress_callback:function(p){
+      if(!p||!p.file)return;
+      if(p.status==="progress"||p.status==="done"){
+        kFiles[p.file]={l:p.status==="done"?(p.total||1):(p.loaded||0),t:p.total||1};
+        var L=0,T=0;for(var k in kFiles){L+=kFiles[k].l;T+=kFiles[k].t;}
+        if(T>1000000)setStatus("Descargando voz británica… "+Math.round(L/T*100)+"% (solo la primera vez)");
+      }
+    }});
+  })();
+  kokoroP.catch(function(){kokoroP=null;});
+  return kokoroP;
+}
+function pcmToWav(f32,sr){
+  var n=f32.length,b=new ArrayBuffer(44+n*2),v=new DataView(b),i;
+  function w(o,t){for(var j=0;j<t.length;j++)v.setUint8(o+j,t.charCodeAt(j));}
+  w(0,"RIFF");v.setUint32(4,36+n*2,true);w(8,"WAVE");w(12,"fmt ");v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+  v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,"data");v.setUint32(40,n*2,true);
+  for(i=0;i<n;i++){var x=Math.max(-1,Math.min(1,f32[i]));v.setInt16(44+i*2,x<0?x*32768:x*32767,true);}
+  return new Blob([b],{type:"audio/wav"});
+}
+function kokoroBlob(text,voiceId){
+  var run=kQ.then(async function(){
+    var tts=await loadKokoro();
+    setStatus("Generando voz británica…");
+    var a=await tts.generate(text,{voice:voiceId});
+    return pcmToWav(a.audio,a.sampling_rate||24000);
+  });
+  kQ=run.catch(function(){});
+  return run;
+}
 async function ttsBlob(text,voiceId){
   var ck=voiceId+"|"+text;
   if(ttsCache[ck])return ttsCache[ck];
+  if(/^b[fm]_/.test(voiceId)){var kb=await kokoroBlob(text,voiceId);ttsCache[ck]=kb;return kb;}
   var key=ls("ec_ai_key_groq")||"";
   if(!key)throw new Error("falta la clave de Groq (⚙︎ IA)");
   var r=await fetch("https://api.groq.com/openai/v1/audio/speech",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+key},body:JSON.stringify({model:TTS_MODEL,input:text,voice:voiceId,response_format:"wav"})});
@@ -456,15 +496,16 @@ function chunkSpeech(text){
   });
   return merged.length?merged:[{t:text,o:0}];
 }
-async function runDiag(){
+async function runDiag(uk){
   stopSpeech();
   var out=[];
   function P(t){out.push(t);$("diag").textContent=out.join("\n");}
   P("Último fallo en conversación: "+(lastWhy||"ninguno"));
   P("Clave de Groq guardada: "+((ls("ec_ai_key_groq")||"")?"sí":"no"));
   try{
-    var b=await ttsBlob("Hello! This is a test of the Groq voice.","autumn");
-    P("A) Voz de Groq: "+b.size+" bytes, "+(b.type||"sin tipo"));
+    if(uk)P("Descargando/generando voz británica… puede tardar un minuto la primera vez.");
+    var b=await ttsBlob(uk?"Hello! Lovely to meet you. Shall we have a cup of tea?":"Hello! This is a test of the Groq voice.",uk?"bf_emma":"autumn");
+    P("A) Voz "+(uk?"británica":"de Groq")+": "+b.size+" bytes, "+(b.type||"sin tipo"));
     if(blobURL){try{URL.revokeObjectURL(blobURL);}catch(e){}}
     blobURL=URL.createObjectURL(b);
     await new Promise(function(res){
@@ -499,7 +540,7 @@ function say(text,wordNodes,starts,onDone){
     setStatus("Voz web no disponible ("+why+"): uso la del iPhone");
     try{
       var u=new SpeechSynthesisUtterance(list.slice(i).map(function(s){return s.t;}).join(" "));
-      u.lang="en-US";u.rate=rate;
+      u.lang=(v&&v.lang)||"en-US";u.rate=rate;
       u.onstart=function(){if(id===speechId)speaking=true;};
       u.onend=u.onerror=function(){if(id===speechId)finish();};
       speechSynthesis.speak(u);
@@ -699,7 +740,8 @@ $("speed").onchange=function(){
   else say("Hi, I'm "+persona.first+". Let's practice together!",[],[]);
 };
 $("cfgBtn").onclick=showCfg;
-$("diagBtn").onclick=function(){unlockSpeech();runDiag();};
+$("diagBtn").onclick=function(){unlockSpeech();runDiag(false);};
+$("diagUK").onclick=function(){unlockSpeech();runDiag(true);};
 $("cfgClose").onclick=hideCfg;
 $("aiProv").onchange=function(){fillCfg(this.value);};
 $("cfgSave").onclick=function(){
