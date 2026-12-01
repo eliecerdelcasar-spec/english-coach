@@ -514,6 +514,7 @@ async function runDiag(uk){
   kLog=function(t){if(!uk)return;if(prog<0||/^[2]\) Descargando:/.test(t)===false){prog=-1;}
     if(/^2\) Descargando:/.test(t)){if(prog<0){out.push(t);prog=out.length-1;}else out[prog]=t;}else out.push(t);
     $("diag").textContent=out.join("\n");};
+  P("Versión del archivo: 5 (voces UK)");
   P("Último fallo en conversación: "+(lastWhy||"ninguno"));
   P("Clave de Groq guardada: "+((ls("ec_ai_key_groq")||"")?"sí":"no"));
   try{
