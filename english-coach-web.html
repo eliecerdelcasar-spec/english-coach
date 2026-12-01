@@ -431,21 +431,30 @@ var blobURL=null,lastWhy="";
 var TTS_MODEL="canopylabs/orpheus-v1-english";
 var ttsCache={};
 var kokoroP=null,kQ=Promise.resolve(),kFiles={};
+var kLog=function(){};
 function loadKokoro(){
   if(kokoroP)return kokoroP;
-  kokoroP=(async function(){
-    setStatus("Preparando voz británica…");
-    var m=await import("https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm");
-    return await m.KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX",{dtype:"q8",device:"wasm",progress_callback:function(p){
-      if(!p||!p.file)return;
-      if(p.status==="progress"||p.status==="done"){
-        kFiles[p.file]={l:p.status==="done"?(p.total||1):(p.loaded||0),t:p.total||1};
-        var L=0,T=0;for(var k in kFiles){L+=kFiles[k].l;T+=kFiles[k].t;}
-        if(T>1000000)setStatus("Descargando voz británica… "+Math.round(L/T*100)+"% (solo la primera vez)");
-      }
-    }});
-  })();
-  kokoroP.catch(function(){kokoroP=null;});
+  kokoroP=new Promise(function(resolve,reject){
+    var stall=null,dead=false;
+    function bump(ms){clearTimeout(stall);stall=setTimeout(function(){dead=true;reject(new Error("sin progreso durante "+Math.round(ms/1000)+" s"));},ms);}
+    function ok(v){if(dead)return;clearTimeout(stall);resolve(v);}
+    function ko(e){if(dead)return;clearTimeout(stall);reject(e);}
+    setStatus("Preparando voz británica…");kLog("1) Cargando la librería…");bump(45000);
+    import("https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm").then(function(m){
+      kLog("1) Librería cargada. 2) Descargando el modelo…");bump(90000);
+      return m.KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX",{dtype:"q8",device:"wasm",progress_callback:function(p){
+        if(!p||!p.file)return;
+        bump(90000);
+        if(p.status==="progress"||p.status==="done"){
+          kFiles[p.file]={l:p.status==="done"?(p.total||1):(p.loaded||0),t:p.total||1};
+          var L=0,T=0;for(var k in kFiles){L+=kFiles[k].l;T+=kFiles[k].t;}
+          if(T>1000000){var pc=Math.round(L/T*100),mb=Math.round(L/1048576);
+            setStatus("Descargando voz británica… "+pc+"%");kLog("2) Descargando: "+mb+" MB ("+pc+"%)");}
+        }
+      }});
+    }).then(function(t){kLog("3) Modelo listo. Generando voz…");bump(120000);ok(t);},function(e){ko(e);});
+  });
+  kokoroP.catch(function(){kokoroP=null;kFiles={};});
   return kokoroP;
 }
 function pcmToWav(f32,sr){
@@ -461,6 +470,7 @@ function kokoroBlob(text,voiceId){
     var tts=await loadKokoro();
     setStatus("Generando voz británica…");
     var a=await tts.generate(text,{voice:voiceId});
+    kLog("4) Voz generada.");
     return pcmToWav(a.audio,a.sampling_rate||24000);
   });
   kQ=run.catch(function(){});
@@ -500,6 +510,10 @@ async function runDiag(uk){
   stopSpeech();
   var out=[];
   function P(t){out.push(t);$("diag").textContent=out.join("\n");}
+  var prog=-1;
+  kLog=function(t){if(!uk)return;if(prog<0||/^[2]\) Descargando:/.test(t)===false){prog=-1;}
+    if(/^2\) Descargando:/.test(t)){if(prog<0){out.push(t);prog=out.length-1;}else out[prog]=t;}else out.push(t);
+    $("diag").textContent=out.join("\n");};
   P("Último fallo en conversación: "+(lastWhy||"ninguno"));
   P("Clave de Groq guardada: "+((ls("ec_ai_key_groq")||"")?"sí":"no"));
   try{
@@ -517,7 +531,7 @@ async function runDiag(uk){
       if(pr&&pr.catch)pr.catch(function(e){P("B) rechazado: "+((e&&e.name)||e));res();});
       setTimeout(res,9000);
     });
-  }catch(e){P("A) La voz de Groq falló: "+((e&&e.message)||e));}
+  }catch(e){kLog=function(){};P("A) La voz "+(uk?"británica":"de Groq")+" falló: "+((e&&e.message)||e));}
   P("Fin.");
 }
 function say(text,wordNodes,starts,onDone){
