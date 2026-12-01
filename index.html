@@ -508,17 +508,19 @@ function chunkSpeech(text){
 }
 async function runDiag(uk){
   stopSpeech();
-  var out=[];
-  function P(t){out.push(t);$("diag").textContent=out.join("\n");}
+  var out=[],t0=Date.now(),hb=null;
+  function render(){$("diag").textContent=out.join("\n")+(hb?"\n⏱ "+Math.round((Date.now()-t0)/1000)+" s":"");}
+  function P(t){out.push(t);render();}
+  if(uk)hb=setInterval(render,1000);
   var prog=-1;
   kLog=function(t){if(!uk)return;if(prog<0||/^[2]\) Descargando:/.test(t)===false){prog=-1;}
     if(/^2\) Descargando:/.test(t)){if(prog<0){out.push(t);prog=out.length-1;}else out[prog]=t;}else out.push(t);
-    $("diag").textContent=out.join("\n");};
-  P("Versión del archivo: 5 (voces UK)");
+    render();};
+  P("Versión del archivo: 6 (voces UK)");
   P("Último fallo en conversación: "+(lastWhy||"ninguno"));
   P("Clave de Groq guardada: "+((ls("ec_ai_key_groq")||"")?"sí":"no"));
   try{
-    if(uk)P("Descargando/generando voz británica… puede tardar un minuto la primera vez.");
+    if(uk){P("Descargando/generando voz británica… puede tardar un minuto la primera vez.");P("0) Iniciando…");await new Promise(function(r){setTimeout(r,80);});}
     var b=await ttsBlob(uk?"Hello! Lovely to meet you. Shall we have a cup of tea?":"Hello! This is a test of the Groq voice.",uk?"bf_emma":"autumn");
     P("A) Voz "+(uk?"británica":"de Groq")+": "+b.size+" bytes, "+(b.type||"sin tipo"));
     if(blobURL){try{URL.revokeObjectURL(blobURL);}catch(e){}}
@@ -533,6 +535,7 @@ async function runDiag(uk){
       setTimeout(res,9000);
     });
   }catch(e){kLog=function(){};P("A) La voz "+(uk?"británica":"de Groq")+" falló: "+((e&&e.message)||e));}
+  if(hb)clearInterval(hb);hb=null;
   P("Fin.");
 }
 function say(text,wordNodes,starts,onDone){
