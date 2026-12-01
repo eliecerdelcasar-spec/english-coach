@@ -426,12 +426,17 @@ function chunkText(text){
 }
 var blobURL=null,lastWhy="";
 var TTS_MODEL="canopylabs/orpheus-v1-english";
+var ttsCache={};
 async function ttsBlob(text,voiceId){
+  var ck=voiceId+"|"+text;
+  if(ttsCache[ck])return ttsCache[ck];
   var key=ls("ec_ai_key_groq")||"";
   if(!key)throw new Error("falta la clave de Groq (⚙︎ IA)");
   var r=await fetch("https://api.groq.com/openai/v1/audio/speech",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+key},body:JSON.stringify({model:TTS_MODEL,input:text,voice:voiceId,response_format:"wav"})});
-  if(!r.ok){var tx="";try{tx=(await r.text()).slice(0,160);}catch(e){}throw new Error("http "+r.status+" "+tx);}
-  return await r.blob();
+  if(!r.ok){var tx="";try{tx=(await r.text()).slice(0,420);}catch(e){}throw new Error("http "+r.status+" "+tx);}
+  var bl=await r.blob();
+  ttsCache[ck]=bl;
+  return bl;
 }
 function chunkSpeech(text){
   var base=chunkText(text),out=[];
@@ -443,7 +448,13 @@ function chunkSpeech(text){
     }
     if(t.trim())out.push({t:t,o:o});
   });
-  return out.length?out:[{t:text,o:0}];
+  var merged=[];
+  out.forEach(function(c){
+    var last=merged[merged.length-1],end=c.o+c.t.length;
+    if(last&&end-last.o<=190){last.t=text.slice(last.o,end);return;}
+    merged.push({t:c.t,o:c.o});
+  });
+  return merged.length?merged:[{t:text,o:0}];
 }
 async function runDiag(){
   stopSpeech();
