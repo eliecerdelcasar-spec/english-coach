@@ -107,7 +107,7 @@ footer{display:flex;gap:8px;padding:10px 12px;border-top:1px solid var(--line);b
 <div id="cfg" role="dialog" aria-label="Configurar la IA">
   <button id="cfgClose" aria-label="Cerrar">✕</button>
   <h2>Configurar la IA</h2>
-  <p>La clave se guarda solo en este navegador. Consíguela gratis en console.groq.com (Groq) o aistudio.google.com (Gemini).</p>
+  <p>La clave se guarda solo en este navegador. Consíguela gratis en console.groq.com (Groq) o aistudio.google.com (Gemini). La voz usa siempre la clave de Groq.</p>
   <label for="aiProv">Servicio</label>
   <select id="aiProv">
     <option value="groq">Groq (gratis, con clave)</option>
@@ -119,7 +119,7 @@ footer{display:flex;gap:8px;padding:10px 12px;border-top:1px solid var(--line);b
   <label for="aiModel">Modelo</label>
   <input id="aiModel" type="text" autocomplete="off" autocapitalize="off" autocorrect="off">
   <button id="cfgSave">Guardar</button>
-  <button id="diagBtn" type="button">Probar voces web</button>
+  <button id="diagBtn" type="button">Probar la voz de Groq</button>
   <pre id="diag"></pre>
 </div>
 
@@ -284,9 +284,8 @@ requestAnimationFrame(frame);
 var TTS_URL="https://api.streamelements.com/kappa/v2/speech";
 var AI_URL="https://text.pollinations.ai/openai",AI_MODEL="openai",AI_KEY="";
 var WEBV=[
- {name:"Joanna",lang:"en-US",male:false},{name:"Salli",lang:"en-US",male:false},{name:"Kendra",lang:"en-US",male:false},{name:"Kimberly",lang:"en-US",male:false},
- {name:"Amy",lang:"en-GB",male:false},{name:"Emma",lang:"en-GB",male:false},{name:"Nicole",lang:"en-AU",male:false},{name:"Raveena",lang:"en-IN",male:false},
- {name:"Matthew",lang:"en-US",male:true},{name:"Joey",lang:"en-US",male:true},{name:"Brian",lang:"en-GB",male:true},{name:"Russell",lang:"en-AU",male:true}
+ {id:"autumn",name:"Autumn",lang:"en-US",male:false},{id:"diana",name:"Diana",lang:"en-US",male:false},{id:"hannah",name:"Hannah",lang:"en-US",male:false},
+ {id:"austin",name:"Austin",lang:"en-US",male:true},{id:"daniel",name:"Daniel",lang:"en-US",male:true},{id:"troy",name:"Troy",lang:"en-US",male:true}
 ].map(function(v){v.voiceURI=v.name;return v;});
 var voices=[],shown=[];
 function currentVoice(){
@@ -338,7 +337,7 @@ function refresh(){fillVoiceOptions();selectVoiceForChar();applyPersona();}
 function loadVoices(){
   voices=WEBV.slice();
   var tip=$("vtip");
-  tip.textContent="Voces neuronales gratuitas en línea (Amazon Polly vía StreamElements). Necesitan conexión a internet.";
+  tip.textContent="Voces de Groq (Orpheus), con la misma clave de la IA. Necesitan conexión a internet.";
   tip.style.display="block";
   refresh();
 }
@@ -426,52 +425,67 @@ function chunkText(text){
   return out.length?out:[{t:text,o:0}];
 }
 var blobURL=null,lastWhy="";
-function playTest(url,label,P){
-  return new Promise(function(res){
-    var done=false;
-    function end(m,ok){
-      if(done)return;done=true;
-      P(label+": "+m);
-      audio.onplaying=audio.onerror=audio.onended=null;
-      setTimeout(res,ok?2800:0);
+var TTS_MODEL="canopylabs/orpheus-v1-english";
+async function ttsBlob(text,voiceId){
+  var key=ls("ec_ai_key_groq")||"";
+  if(!key)throw new Error("falta la clave de Groq (⚙︎ IA)");
+  var r=await fetch("https://api.groq.com/openai/v1/audio/speech",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+key},body:JSON.stringify({model:TTS_MODEL,input:text,voice:voiceId,response_format:"wav"})});
+  if(!r.ok){var tx="";try{tx=(await r.text()).slice(0,160);}catch(e){}throw new Error("http "+r.status+" "+tx);}
+  return await r.blob();
+}
+function chunkSpeech(text){
+  var base=chunkText(text),out=[];
+  base.forEach(function(seg){
+    var t=seg.t,o=seg.o;
+    while(t.length>190){
+      var cut=t.lastIndexOf(", ",190);if(cut<60)cut=t.lastIndexOf(" ",190);if(cut<20)cut=190;
+      out.push({t:t.slice(0,cut+1),o:o});t=t.slice(cut+1);o+=cut+1;
     }
-    audio.onplaying=function(){end("suena (OK)",true);};
-    audio.onerror=function(){end("error "+(audio.error?audio.error.code:"?"),false);};
-    audio.src=url;
-    var pr=audio.play();
-    if(pr&&pr.catch)pr.catch(function(e){end((e&&e.name)||"rechazado",false);});
-    setTimeout(function(){end("sin respuesta en 8 s",false);},8000);
+    if(t.trim())out.push({t:t,o:o});
   });
+  return out.length?out:[{t:text,o:0}];
 }
 async function runDiag(){
   stopSpeech();
   var out=[];
   function P(t){out.push(t);$("diag").textContent=out.join("\n");}
   P("Último fallo en conversación: "+(lastWhy||"ninguno"));
-  var u=TTS_URL+"?voice=Brian&text="+encodeURIComponent("Hello, this is a test of the web voice.");
+  P("Clave de Groq guardada: "+((ls("ec_ai_key_groq")||"")?"sí":"no"));
   try{
-    var r=await fetch(u),b=await r.blob();
-    P("A) Descarga de StreamElements: HTTP "+r.status+", "+b.size+" bytes, "+(b.type||"sin tipo"));
-    if(r.ok&&b.size>0)await playTest(URL.createObjectURL(b),"A2) Reproducir lo descargado",P);
-  }catch(e){P("A) Descarga de StreamElements falló: "+((e&&e.message)||e));}
-  await playTest(u,"B) StreamElements directo",P);
-  await playTest("https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=en&q=hello%20there","C) Google directo",P);
-  P("Fin. Dime qué pruebas has oído sonar.");
+    var b=await ttsBlob("Hello! This is a test of the Groq voice.","autumn");
+    P("A) Voz de Groq: "+b.size+" bytes, "+(b.type||"sin tipo"));
+    if(blobURL){try{URL.revokeObjectURL(blobURL);}catch(e){}}
+    blobURL=URL.createObjectURL(b);
+    await new Promise(function(res){
+      audio.onplaying=function(){P("B) Reproduciendo… ¿la oyes?");audio.onplaying=null;};
+      audio.onended=function(){res();};
+      audio.onerror=function(){P("B) error de audio "+(audio.error?audio.error.code:"?"));res();};
+      audio.src=blobURL;
+      var pr=audio.play();
+      if(pr&&pr.catch)pr.catch(function(e){P("B) rechazado: "+((e&&e.name)||e));res();});
+      setTimeout(res,9000);
+    });
+  }catch(e){P("A) La voz de Groq falló: "+((e&&e.message)||e));}
+  P("Fin.");
 }
-
 function say(text,wordNodes,starts,onDone){
   stopSpeech();
   var id=speechId;
   spans=wordNodes||[];cur=-1;
-  var list=chunkText(text),rate=parseFloat($("speed").value)||1,v=currentVoice(),done=false;
-  var usedWhy="";
+  var list=chunkSpeech(text),rate=parseFloat($("speed").value)||1,v=currentVoice(),done=false,usedWhy="",cache={};
+  function getBlob(i){
+    if(i>=list.length)return null;
+    if(!cache[i])cache[i]=ttsBlob(list[i].t,v?v.id:"autumn");
+    return cache[i];
+  }
   function finish(){
     if(done||id!==speechId)return;done=true;
     speaking=false;hl(-1);setStatus(usedWhy?"Tu turno · sonó la voz del iPhone ("+usedWhy+")":"Tu turno");if(onDone)onDone();
   }
   function systemFallback(i,why){
     if(id!==speechId)return;
-    usedWhy=why;lastWhy=why;setStatus("Voz web no disponible ("+why+"): uso la del iPhone");
+    usedWhy=why;lastWhy=why;
+    setStatus("Voz web no disponible ("+why+"): uso la del iPhone");
     try{
       var u=new SpeechSynthesisUtterance(list.slice(i).map(function(s){return s.t;}).join(" "));
       u.lang="en-US";u.rate=rate;
@@ -483,47 +497,32 @@ function say(text,wordNodes,starts,onDone){
   function playChunk(i){
     if(id!==speechId)return;
     if(i>=list.length){finish();return;}
-    var seg=list[i],q=encodeURIComponent(seg.t),vn=v?v.name:"Joanna",failed={};
-    var srcs=[
-      {n:vn,u:TTS_URL+"?voice="+encodeURIComponent(vn)+"&text="+q,blob:true},
-      {n:"Google",u:"https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=en&q="+q}
-    ];
-    var reasons=[];
-    function fail(k,why){if(failed[k])return;failed[k]=1;reasons.push(why);tryS(k+1,reasons.join(" | "));}
-    function startAudio(k,url){
-      audio.onplaying=function(){if(id!==speechId)return;speaking=true;setStatus("Hablando · "+srcs[k].n);};
+    var seg=list[i];
+    setStatus("Cargando voz…");
+    getBlob(i).then(function(b){
+      if(id!==speechId)return;
+      if(blobURL){try{URL.revokeObjectURL(blobURL);}catch(e){}}
+      blobURL=URL.createObjectURL(b);
+      audio.onplaying=function(){
+        if(id!==speechId)return;
+        speaking=true;setStatus("Hablando · "+(v?v.name:"voz web"));
+        var nx=getBlob(i+1);if(nx&&nx.catch)nx.catch(function(){});
+      };
       audio.ontimeupdate=function(){
         if(id!==speechId||!audio.duration||!isFinite(audio.duration))return;
         var pos=seg.o+Math.min(.999,audio.currentTime/audio.duration)*seg.t.length,idx=-1;
         for(var j=0;j<starts.length;j++){if(starts[j]<=pos)idx=j;else break;}
         hl(idx);
       };
-      audio.onended=function(){
-        if(id!==speechId)return;
-        setTimeout(function(){playChunk(i+1);},i<list.length-1?80:0);
-      };
-      audio.onerror=function(){fail(k,"error "+(audio.error?audio.error.code:"?")+" en "+srcs[k].n);};
+      audio.onended=function(){if(id!==speechId)return;playChunk(i+1);};
+      audio.onerror=function(){systemFallback(i,"error de audio "+(audio.error?audio.error.code:"?"));};
       audio.defaultPlaybackRate=rate;
-      audio.src=url;
+      audio.src=blobURL;
       audio.playbackRate=rate;
-      var p=audio.play();
-      if(p&&p.catch)p.catch(function(e){fail(k,((e&&e.name)||"error")+" en "+srcs[k].n);});
-    }
-    function tryS(k,why){
-      if(id!==speechId)return;
-      if(k>=srcs.length){systemFallback(i,why);return;}
-      if(srcs[k].blob){
-        fetch(srcs[k].u).then(function(r){if(!r.ok)throw new Error("http "+r.status);return r.blob();}).then(function(b){
-          if(id!==speechId)return;
-          if(blobURL){try{URL.revokeObjectURL(blobURL);}catch(e){}}
-          blobURL=URL.createObjectURL(b);
-          startAudio(k,blobURL);
-        }).catch(function(e){fail(k,((e&&e.message)||"red")+" en "+srcs[k].n);});
-      }else startAudio(k,srcs[k].u);
-    }
-    tryS(0,"");
+      var pr=audio.play();
+      if(pr&&pr.catch)pr.catch(function(e){systemFallback(i,(e&&e.name)||"rechazado");});
+    }).catch(function(e){systemFallback(i,(e&&e.message)||"red");});
   }
-  setStatus("Cargando voz…");
   playChunk(0);
 }
 
